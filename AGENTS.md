@@ -47,13 +47,16 @@ review run on it, and a draft is not reviewed until it is marked ready. A
 Dependabot PR that only bumps npm packages passes `review` without the model; the
 conditions, and why, are in the header of `.github/workflows/agent-review.yml`, a
 verbatim copy of agent-config's `templates/agent-review.yml` (ADR-001 there). Change
-the template and copy it, never this file alone. A Dependabot PR that only moves
-action pins to full commit SHAs passes `review` without the model too, and waits for a
-person to merge it. Nothing reads the new release's code, and `publish.yml` hands
-`HOMEY_PAT` to an action no test runs, so whoever merges a pin is its only judge. Until
-2026-12-07 `.agent-config.json` said `"dependabot_pins": "person"` and such a PR failed
-`review` until a person pushed to it; the operator took the key out of every repository
-on the pull-request path that day. Check the file with
+the template and copy it, never this file alone. The one exception is a pin Dependabot
+moves in that file: merge it like any other pin, and agent-config's
+`repo-baseline.js report` then reads the copy as `pin-only`, which is not a fault. A
+Dependabot PR that only moves action pins to full commit SHAs passes `review` without
+the model too, and waits for a person to merge it. Nothing reads the new release's
+code, and `publish.yml` hands `HOMEY_PAT` to an action no test runs, so whoever merges
+a pin is its only judge. The operator decided this on 2026-12-07 and confirmed it on
+2026-12-08, for the eight repositories on the pull-request path whose
+`.agent-config.json` said `"dependabot_pins": "person"`; with that key such a PR failed
+`review` until a person pushed to it. Check the file with
 `node ~/.local/share/agent-config/githooks/settings.js check`. Release
 goes the same way; see the version entry below. Tags are made by
 `tag-release.yml` after a merge, so do not tag by hand.

@@ -5,7 +5,10 @@ updates:
     schedule:
       interval: monthly
     # Patch and minor only. Major bumps are a deliberate change: the first run opened 33
-    # at once, and a bot's PR meets the review as a failure (operator, 2026-11-07).
+    # at once (operator, 2026-11-07). The other reason given then, that a bot's PR meets
+    # the review as a failure, no longer holds for a pin bump: without `dependabot_pins`
+    # in `.agent-config.json` (operator, 2026-12-08) the review passes it without the
+    # model and a person merges it.
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
