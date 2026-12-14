@@ -103,7 +103,11 @@ concurrency:
 
 jobs:
   review:
-    runs-on: ubuntu-latest
+    # The home platform's runner when the repository variable ACTIONS_RUNNER names one and the
+    # run is the owner's (the pull request's author, or the actor of a dispatch); GitHub's
+    # runner otherwise, Dependabot and every other author included. With no variable set nothing
+    # changes. home-server:ACTIONS-RUNNER-D9 has the selector and why.
+    runs-on: ${{ (vars.ACTIONS_RUNNER != '' && (github.event.pull_request.user.login || github.actor) == github.repository_owner) && vars.ACTIONS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: a Dependabot bump of manifests is decided by the required tests
@@ -279,6 +283,35 @@ jobs:
             echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not set, so there is no review"
             exit 1
           fi
+
+      # The home platform's runner has neither gh nor node on PATH; GitHub's runner has both.
+      # These two steps give the same on either, after every refusal above and before any
+      # step below calls them (home-server:ACTIONS-RUNNER-D11). The Dependabot step's node
+      # runs only for Dependabot, which the selector always sends to GitHub's runner.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: gh, pinned and verified
+        # PIN: version and sha256 are bumped together, by hand; Dependabot cannot see a
+        # download in a run step. The sha256 is the release's own checksums.txt line for the
+        # linux_amd64 archive, cross-checked against the digest GitHub's release API gives for
+        # the asset (2026-12-14). It is checked BEFORE tar or the binary runs; a failed
+        # download or a mismatch fails the job.
+        env:
+          GH_VERSION: "2.107.0"
+          GH_SHA256: "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270"
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/gh-cli"
+          name="gh_${GH_VERSION}_linux_amd64"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "${dir}/${name}.tar.gz" \
+            "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${name}.tar.gz"
+          (cd "$dir" && echo "${GH_SHA256}  ${name}.tar.gz" | sha256sum --check --strict)
+          tar -xzf "${dir}/${name}.tar.gz" -C "$dir" --strip-components=2 "${name}/bin/gh"
+          echo "$dir" >> "$GITHUB_PATH"
+          "${dir}/gh" --version
 
       - name: check out the base branch
         if: steps.bot.outputs.decided != 'true'
