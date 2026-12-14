@@ -292,9 +292,11 @@ jobs:
       # These two steps give the same on either, after every refusal above and before any
       # step below calls them (home-server:ACTIONS-RUNNER-D11), and like those steps they are
       # skipped on a Dependabot run the tests decided, which calls neither. On GitHub's runner
-      # they replace the preinstalled node and gh with these pins. The Dependabot step's node
+      # they replace the preinstalled node and gh. gh is pinned to a version and a checksum;
+      # node is pinned to its major, 24, and setup-node picks the newest 24.x it finds, from
+      # the runner's tool cache or a download. The Dependabot step's node
       # runs only for Dependabot, which the selector always sends to GitHub's runner.
-      - name: node, pinned
+      - name: node 24
         if: steps.bot.outputs.decided != 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
