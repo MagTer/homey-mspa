@@ -25,9 +25,16 @@
 # retargeted to main it stayed green. With the refusal below such a PR fails, and stayed
 # blocked through the retarget, so `edited` is not needed.
 #
-# --max-turns 30: at 15, two reviews of a one-line change in repositories with no
-# AGENTS.md ran out at 16 turns with no verdict (2026-11-07, n=2). A hypothesis about
-# what is enough, not a measured need.
+# --max-turns 60: at 15, two reviews of a one-line change in repositories with no
+# AGENTS.md ran out at 16 turns with no verdict (2026-11-07, n=2). At 30, two reviews of
+# agent-config's pull request 164 answered after 37 and 39 turns and were refused: a red
+# check, no verdict, both paid for. In the 24 runs from 2026-12-22 18:33 to 2026-12-23
+# 03:18 UTC the other 22 took 9 to 26, eight of them 23 or more (`num_turns`, each run's
+# last attempt, `gh run view <id> --log`, read 2026-12-23). 60 is a margin, not a measured
+# need. The limit is there to bound a runaway run. It is passed to the client, and the
+# action also refuses a finished answer whose `num_turns` is above it
+# (base-action/src/run-claude-sdk.ts at the pinned sha, read 2026-12-23): that is what
+# refused those two. Why the client had not stopped them at 30 was not measured.
 #
 # EVERY DEFECT IS ASKED FOR, by the prompt's last paragraph (operator, 2026-12-07). The
 # first defect decides the verdict, and nothing before that paragraph gives a reason to
@@ -377,8 +384,8 @@ jobs:
             what following the change as written would cause. Stop reading files after about
             twenty, so that the answer is written before the turn limit.
           claude_args: |
-            --model claude-opus-5-5
-            --max-turns 30
+            --model claude-opus-5-6
+            --max-turns 60
             --tools Read
             --permission-mode dontAsk
             --json-schema '{"type":"object","properties":{"first_diff_line":{"type":"string"},"findings":{"type":"string"},"verdict":{"type":"string","enum":["PASS","FAIL"]}},"required":["first_diff_line","findings","verdict"]}'
