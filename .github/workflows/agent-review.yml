@@ -51,6 +51,11 @@
 # not in this answer. A slash in the default
 # branch's name would fail this step, which fails closed.
 #
+# A SKILL'S TRIGGER RESULT IS ASKED FOR (agent-config:SKILL-TESTS-U11, the operator,
+# 2026-12-25): with "review_path": "pr" no push review is recorded, so this review carries the
+# requirement and its exemption on the terms of agent-config's claude/agents/reviewer.md
+# (agent-config:ADR-033). shared/review-template-skills.test.js checks phrases of the paragraph.
+#
 # THE MODEL DECIDES, and code only refuses a malformed verdict or one that does not
 # quote the diff's first line, which a reviewer denied its read could not do. A
 # diff that talks the model into PASS passes: that limit is accepted (agent-config's
@@ -376,6 +381,19 @@ jobs:
             you could not
             read the diff, the verdict is FAIL. Put the diff's first line, exactly, in
             first_diff_line.
+            A new skill, or a changed description, in a SKILL.md whose
+            .claude/skill-evals/<name>/result.json is missing or holds another text is a
+            defect; <name> is the skill's name and description.text the text that was
+            measured. A result that judged nothing is missing; one for the same text that
+            did not meet the bar (failing) is not. A result judged nothing where its
+            model_run names another model than its model_pinned, or where its verdict.ok is
+            not true and its verdict.state is not fail. The checked-out files are the base
+            branch's, so take the new description, and a result the diff adds or changes,
+            from the diff; lines the diff does not show are as in the checked-out file. You
+            only read: compare the two texts and run nothing. Where .pr-review/pr.md names
+            the skill and says that the test tool cannot run on the author's seat, and why,
+            write in what you could not cover that the skill is untested, naming the skill
+            and why the tool could not run; that is not a reason for FAIL.
             Report every defect you can find, not only enough to decide the verdict. The author
             fixes what you report in one push, and each further run is a full review that starts
             from nothing, so a defect you leave unreported costs another run. After the first
