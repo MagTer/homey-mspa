@@ -31,6 +31,7 @@ echo "$*" >> "$STUB/calls"
 [ -e "$STUB/broken" ] && [ "$2" = view ] && exit 1
 case "$*" in
   "pr view "*) cat "$STUB/armed" ;;
+  "api "*"/contents/.agent-config.json?ref=main") cat "$STUB/config" ;;
   "pr merge --disable-auto "*) [ -e "$STUB/stuck" ] || echo false > "$STUB/armed" ;;
   "pr merge --auto "*) echo true > "$STUB/armed" ;;
   *) exit 2 ;;
@@ -40,18 +41,28 @@ esac
 type Lock = Record<string, Record<string, unknown>>;
 
 const BASE: Lock = {
-  '': {},
+  '': {
+    devDependencies: {
+      'source-map-js': '*',
+      typescript: '*',
+      '@vitest/coverage-v8': '*',
+      '@types/homey': '*',
+      vite: '*',
+    },
+  },
+  'node_modules/vite': { version: '8.0.0', optionalDependencies: { fsevents: '*' } },
+  'node_modules/magicast': { version: '0.5.1' },
   'node_modules/source-map-js': { version: '1.2.1' },
   'node_modules/typescript': { version: '5.9.2' },
-  'node_modules/@vitest/coverage-v8': { version: '5.1.0' },
+  'node_modules/@vitest/coverage-v8': { version: '5.1.0', dependencies: { magicast: '*' } },
   'node_modules/@types/homey': { name: 'homey-apps-sdk-v3-types', version: '0.3.12' },
-  'node_modules/fsevents': { version: '2.3.3' },
+  'node_modules/fsevents': { version: '2.3.3', hasInstallScript: true },
 };
 
-const bump = (key: string, extra: Record<string, unknown> = {}): Lock => ({
-  ...BASE,
-  [key]: { ...BASE[key], version: '99.0.1', ...extra },
-});
+function bump(key: string, extra: Record<string, unknown> = {}): Lock {
+  const [major, minor, patch] = String(BASE[key].version).split('.');
+  return { ...BASE, [key]: { ...BASE[key], version: `${major}.${minor}.${Number(patch) + 1}`, ...extra } };
+}
 
 const HOLD = JSON.parse(readFileSync(resolve(__dirname, '../.agent-config.json'), 'utf8'));
 
@@ -80,6 +91,8 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
     GIT_COMMITTER_NAME: 't',
     GIT_COMMITTER_EMAIL: 't@example.invalid',
     STUB: dir,
+    REPO: 'owner/app',
+    DEFAULT_BRANCH: 'main',
     PR_URL: 'https://example.invalid/pull/1',
     ...extra,
   });
@@ -93,7 +106,10 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
       writeFileSync(join(dir, 'repo', file), typeof content === 'string' ? content : JSON.stringify(content));
     git('init', '-q', '-b', 'main');
     write('package-lock.json', { packages: BASE });
-    if (config !== null) write('.agent-config.json', config);
+    // What the default branch serves now, which the job asks the API for.
+    if (config !== null) {
+      writeFileSync(join(dir, 'config'), typeof config === 'string' ? config : JSON.stringify(config));
+    }
     git('add', '.');
     git('commit', '-qm', 'base');
     git('switch', '-qc', 'pr');
@@ -149,6 +165,10 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
     ['an action pin', patch, { ECOSYSTEM: 'github_actions' }, undefined, 'ecosystem'],
     ['another directory', patch, { DIRECTORY: '/widgets' }, undefined, 'directory'],
     ['no dependency names', patch, { NAMES: '' }, undefined, 'no dependency names'],
+    ['a major Dependabot calls a patch', bump('node_modules/source-map-js', { version: '2.0.0' }), {}, undefined, 'a major in the lockfile'],
+    ['what only a held package needs', bump('node_modules/magicast'), {}, undefined, 'no check sees it: node_modules/magicast'],
+    ['a moved entry with an install script', bump('node_modules/fsevents'), {}, undefined, 'no check sees it: node_modules/fsevents'],
+    ['a hold entry with a wildcard', patch, {}, { automerge_hold: ['@babel/*'] }, 'no usable automerge_hold'],
     ['a new package', { ...patch, 'node_modules/left-pad': { version: '1.0.0' } }, {}, undefined, 'new packages: node_modules/left-pad'],
     ['a new install script', bump('node_modules/source-map-js', { hasInstallScript: true }), {}, undefined, 'new install scripts'],
     ['an empty lockfile', '', {}, undefined, 'head lockfile does not parse'],
@@ -168,6 +188,20 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
     expect(armed()).toBe('false');
     expect(calls()).toContain('pr merge --disable-auto');
     expect(calls()).not.toContain('pr merge --auto');
+  });
+
+  it('takes the hold list the default branch serves, not the one in the old merge commit', () => {
+    const sha = pullRequest(patch);
+    writeFileSync(join(dir, 'config'), JSON.stringify({ automerge_hold: ['source-map-js'] }));
+    const result = run('automerge', {
+      HEAD_SHA: sha,
+      ECOSYSTEM: 'npm_and_yarn',
+      UPDATE_TYPE: 'version-update:semver-patch',
+      NAMES: 'source-map-js',
+      DIRECTORY: '/',
+    });
+    expect(result.out).toContain('source-map-js is in automerge_hold');
+    expect(armed()).toBe('false');
   });
 
   it('holds a checkout that is not the merge of the event head', () => {

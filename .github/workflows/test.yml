@@ -95,7 +95,8 @@ jobs:
       - id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
-      # The pull request's merge commit and its two parents: main as it is now, and the head.
+      # The pull request's merge commit and its two parents: main as it was at this event,
+      # and the head. The diff between them is what the pull request changes.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
@@ -105,6 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
@@ -138,11 +141,23 @@ jobs:
           inst=$(comm -13 <(scripts "$tmp/base") <(scripts "$tmp/head")) || hold "the lockfiles cannot be compared"
           [ -z "$inst" ] || hold "new install scripts: $(echo "$inst" | tr '\n' ' ')"
 
-          # The hold list is main's, so no pull request widens what it may merge.
-          git show HEAD^1:.agent-config.json > "$tmp/config" || hold "no readable .agent-config.json"
+          # Dependabot's update type is the highest it could work out, and it skips a package
+          # it could not, so a major can hide behind a patch. The lockfile is read as well.
+          major=$(jq -rn --slurpfile a "$tmp/base" --slurpfile b "$tmp/head" '
+              $a[0].packages as $x | $b[0].packages as $y
+              | $y | keys[] | select(. != "" and $x[.] != null)
+              | select(($x[.].version // "" | split(".")[0]) != ($y[.].version // "" | split(".")[0]))') \
+            || hold "the lockfiles cannot be compared"
+          [ -z "$major" ] || hold "a major in the lockfile: $(echo "$major" | tr '\n' ' ')"
+
+          # The hold list is the default branch's as it is now: no pull request widens its own,
+          # and a re-run, which keeps the event's old merge commit, does not read an old one.
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$REPO/contents/.agent-config.json?ref=$DEFAULT_BRANCH" > "$tmp/config" \
+            || hold "no readable .agent-config.json"
           held=$(jq -rs 'if length == 1 and (.[0] | type) == "object"
                 and (.[0].automerge_hold | type) == "array"
-                and all(.[0].automerge_hold[]; type == "string" and test("^[^[:space:]]+$"))
+                and all(.[0].automerge_hold[]; type == "string" and test("^[^[:space:]*]+$"))
               then .[0].automerge_hold[] else error("no usable automerge_hold") end' "$tmp/config") \
             || hold "no usable automerge_hold"
           # Every package whose lockfile entry moved, under the name it is installed as and,
@@ -157,6 +172,35 @@ jobs:
           for name in $held; do
             if grep -qxF -- "$name" <<< "$changed"; then hold "$name is in automerge_hold"; fi
           done
+
+          # A held package's own dependencies are as unseen as it is. So a moved entry must be
+          # reachable from a direct dependency without passing through a held one. And an entry
+          # with an install script (fsevents, which Linux never installs) waits when it moves.
+          unseen=$(jq -rn --slurpfile a "$tmp/base" --slurpfile b "$tmp/head" --arg held "$held" '
+              $a[0].packages as $x | $b[0].packages as $y
+              | ($held | split("\n")) as $h
+              | def free: . as $k | (split("node_modules/") | last) as $n
+                  | ($y[$k].name // $n) as $own
+                  | (($h | index($n)) == null) and (($h | index($own)) == null);
+                # Where node finds $dep, asked from the entry at $from.
+                def find($from; $dep):
+                  first(
+                    ($from | recurse(if . == "" then empty
+                      else (split("node_modules/")[:-1] | join("node_modules/") | rtrimstr("/")) end))
+                    | (if . == "" then "" else . + "/" end) + "node_modules/" + $dep
+                    | select($y[.] != null));
+                def needs($k): $y[$k] | (.dependencies // {}) + (.devDependencies // {})
+                  + (.optionalDependencies // {}) + (.peerDependencies // {}) | keys[];
+                { seen: {}, todo: [""] }
+                | until(.todo == [];
+                    .todo[0] as $k | .todo |= .[1:]
+                    | reduce (needs($k) as $d | find($k; $d) | select(free)) as $n (.;
+                        if .seen[$n] then . else .seen[$n] = true | .todo += [$n] end))
+                | .seen as $seen
+                | $y | keys[] | select(. != "" and $x[.] != $y[.])
+                | select($seen[.] != true or $y[.].hasInstallScript == true)') \
+            || hold "the lockfiles cannot be compared"
+          [ -z "$unseen" ] || hold "no check sees it: $(echo "$unseen" | tr '\n' ' ')"
 
           gh pr merge --auto --merge --match-head-commit "$HEAD_SHA" "$PR_URL"
           echo "armed: merges when the required checks are green"

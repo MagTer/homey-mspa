@@ -25,10 +25,16 @@ Two jobs in `.github/workflows/test.yml`, run by `test/automerge-job.test.ts`.
   checks (`review` among them) still decide. It holds anything that is not an npm patch or minor
   in the root directory, a new lockfile entry, a new install script, and a package in
   `automerge_hold`, matched against every lockfile entry that moved and against Dependabot's
-  names. A major is judged by Dependabot's update type, so a major of a package it does not name
-  is not looked for.
-- The lockfile and `automerge_hold` are compared against and read from `main` as it is when the
-  run starts, so no pull request widens its own hold list.
+  names. It also holds a moved entry that is reachable from the direct dependencies only through a
+  held package, and a moved entry with an install script.
+- A major is read from the lockfile as well as from Dependabot's update type: any existing entry
+  whose major changes waits. `dependabot/fetch-metadata` at the pinned commit reports the highest
+  type it could work out and skips a package it could not (`src/dependabot/output.ts`,
+  `update_metadata.ts`, read 2026-12-27). A `0.x` minor is not counted as a major.
+- `automerge_hold` is read from the default branch through the API when the step runs, so no pull
+  request widens its own and a re-run does not read an old one. The lockfiles compared are the
+  event's merge commit and its first parent. A change to the list does not disarm a pull request
+  that is already armed.
 
 ## The hold list
 
@@ -53,8 +59,14 @@ error, then `npm run typecheck`, `npm test` and `homey app validate --level publ
 
 It has an exact peer dependency on `vitest`, so **a `vitest` update that moves it waits too**.
 
+What only a held package needs waits with it: on 2026-12-27 `magicast`, `ast-v8-to-istanbul`,
+`@babel/parser` and others under `@vitest/coverage-v8`. The job works that out from the lockfile
+on each run, so no list of them is kept.
+
 "Went red" shows that a check loads the package, not that it would catch every fault in it.
-Transitive packages were not broken one by one.
+Transitive packages were not broken one by one: one that is reachable is not proven loaded. The
+platform binaries of other systems (`vite`'s and `rolldown`'s, `fsevents` apart) are reachable,
+are never installed by the Linux checks, and merge with no check having run them.
 
 ## Accepted risk and what is not known
 
