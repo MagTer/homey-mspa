@@ -70,17 +70,32 @@
 # - every commit is authored by Dependabot and committed and signed by GitHub (web-flow),
 #   because author.login comes from an email anyone can write;
 # - every file is modified, not added, removed or renamed, and is a package.json, a
-#   package-lock.json, or a workflow whose changed lines are all uses lines, each added
-#   one naming the action of the removed one it replaces at a full commit SHA, so only
-#   pinned refs move;
+#   package-lock.json, a poetry.lock, or a workflow whose changed lines are all uses lines,
+#   each added one naming the action of the removed one it replaces at a full commit SHA,
+#   so only pinned refs move;
 # - a package.json keeps its dependencies and the rest of the file, and each specifier
 #   stays, becomes a plain semver range, or keeps its npm: alias target, so no alias,
 #   git, file or URL specifier swaps a package in;
 # - a package-lock.json is version 2 or later and every entry fetches the package its
 #   path names from registry.npmjs.org at exactly /<name>/-/<basename>-<version>.tgz with
 #   a sha512. A workspace or folder entry is refused, so a repository with npm workspaces
-#   merges its bumps by a person's push.
-# The signature, SHA, package.json and lockfile checks ran first in homey-mspa (PR #33,
+#   merges its bumps by a person's push;
+# - a poetry.lock adds no package name, and every entry is from the default index, with a
+#   sha256 for each file (agent-config:DEPENDENCY-UPDATES-D7). An entry names no URL: with
+#   no `source` table it is fetched from PyPI (or the source pyproject.toml, unchanged here,
+#   puts in its place) by its name and version, and Poetry skips a file whose hash the entry
+#   does not list, on an index that serves hashes (chooser.py of Poetry 2.3.2, read
+#   2026-12-27). So any `source`, in the base or the head, holds, as do a git, url or path
+#   requirement and any key or table the step does not know. Of a locked package it also holds
+#   each of these:
+#   - entries that do not pair one to one with the base ones in groups, markers and optional
+#     (the single entry of a package that is not optional may lose a marker naming no extra);
+#   - several entries at one version;
+#   - an entry without a wheel where the base had one.
+#   A lock-version other than 2.1 holds too. It judges the lockfile alone: a change to
+#   pyproject.toml holds the PR. tomllib, which Poetry reads the file with, parses its bytes;
+#   a file it cannot parse fails the step.
+# The signature, SHA, package.json and package-lock.json checks ran first in homey-mspa (PR #33,
 # narrowed by six model reviews from 2026-11-08); the paired uses check and the nested
 # manifests are this template's. shared/review-template-dependabot.test.js runs each.
 # Anything else, a person's push onto Dependabot's branch included, gets the model review;
@@ -156,7 +171,7 @@ jobs:
             // An empty answer means decided, so the reason must reach stdout before exit:
             // console.log to a pipe is synchronous on Linux, which runs-on pins.
             const say = (why) => { console.log(why); process.exit(0); };
-            const api = (p, raw) => execFileSync("gh", ["api", ...(raw ? ["-H", "Accept: application/vnd.github.raw"] : []), "repos/" + env.GITHUB_REPOSITORY + "/" + p], { encoding: "utf8", maxBuffer: 1 << 28 });
+            const api = (p, raw, bytes) => execFileSync("gh", ["api", ...(raw ? ["-H", "Accept: application/vnd.github.raw"] : []), "repos/" + env.GITHUB_REPOSITORY + "/" + p], { ...(bytes ? {} : { encoding: "utf8" }), maxBuffer: 1 << 28 });
             const json = (p, raw) => JSON.parse(api(p, raw));
             // Everything is judged on the two SHAs of this event, never on the PR as it is now.
             if (json("pulls/" + env.PR).head.sha !== env.HEAD_SHA) say("the branch moved during this run");
@@ -169,7 +184,7 @@ jobs:
             if (files.length === 0) say("no files");
             if (files.length >= 300) say("its files could not all be read");
             const safe = /^(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._@\/-]+$/;
-            const manifests = new Set(), locks = new Set(), outside = [];
+            const manifests = new Set(), locks = new Set(), pylocks = new Set(), outside = [];
             // A repository may hold action pins for a person: {"dependabot_pins": "person"}
             // in its .agent-config.json, read from the default branch as it is now, which
             // the PR cannot change, and not from the event base, which can predate the key.
@@ -190,6 +205,7 @@ jobs:
               if (f.status !== "modified" || !safe.test(n)) outside.push(n);
               else if (/(^|\/)package\.json$/.test(n)) manifests.add(dir);
               else if (/(^|\/)package-lock\.json$/.test(n)) locks.add(dir);
+              else if (/(^|\/)poetry\.lock$/.test(n)) pylocks.add(dir);
               else if (/^\.github\/workflows\/[^\/]+\.ya?ml$/.test(n) && typeof f.patch === "string") {
                 const held = pins();
                 if (held !== "decided") say("this repository holds action pins for a person (.agent-config.json says dependabot_pins: " + JSON.stringify(held) + ")");
@@ -258,6 +274,86 @@ jobs:
                   && url.pathname === file && /^sha512-[A-Za-z0-9+\/]+={0,2}$/.test(String(v.integrity)));
               }).map(([k]) => k);
               if (off.length) say(dir + "package-lock.json has entries that do not fetch their own package from registry.npmjs.org with a sha512: " + off.join(" "));
+            }
+            // poetry.lock. tomllib is the parser Poetry reads the file with, so there is no
+            // second reading of it to differ from. -I keeps the working directory off the path.
+            // It gets the bytes as GitHub holds them: decoded here first, a byte that is not
+            // UTF-8 would reach it repaired, in a file Poetry refuses.
+            const toml = (path, sha) => JSON.parse(execFileSync("python3", ["-I", "-c", `import sys,json,tomllib;json.dump(tomllib.loads(sys.stdin.buffer.read().decode("utf-8")),sys.stdout)`], { input: api("contents/" + path + "?ref=" + sha, true, true), encoding: "utf8", maxBuffer: 1 << 28 }));
+            // PyPI name comparison: case, and runs of - _ . are one name.
+            const canon = (n) => String(n).toLowerCase().replace(/[-_.]+/g, "-");
+            const table = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+            const only = (v, keys) => table(v) && Object.keys(v).every((k) => keys.includes(k));
+            // A requirement is a version range, or a table of one with its conditions: git,
+            // url, path and file requirements name a place to fetch from, and are held.
+            const version = (v) => typeof v === "string" && /^[0-9A-Za-z.*+!<>=~^|, -]*$/.test(v);
+            const text = (v) => typeof v === "string";
+            const texts = (v) => Array.isArray(v) && v.every(text);
+            const unset = (v, is) => v === undefined || is(v);
+            const requirement = (v) => version(v) || (only(v, ["version", "markers", "optional", "extras"]) && version(v.version) && unset(v.markers, text) && unset(v.optional, (o) => typeof o === "boolean") && unset(v.extras, texts));
+            const requirements = (d) => table(d) && Object.values(d).every((v) => (Array.isArray(v) ? v : [v]).every(requirement));
+            // An extra lists PEP 508 strings, where "name @ url" is a place to fetch from.
+            const extras = (e) => table(e) && Object.values(e).every((l) => Array.isArray(l) && l.every((s) => typeof s === "string" && !s.includes("@")));
+            const file = (f) => only(f, ["file", "hash"]) && typeof f.file === "string" && /^[^\/\\]+$/.test(f.file) && typeof f.hash === "string" && /^sha256:[0-9a-f]{64}$/.test(f.hash);
+            // Poetry 2.3.2 installs a locked entry when its groups meet the ones asked for and
+            // its marker holds (transaction.py), so those, and optional, must stay as they were.
+            // It installs each entry of a name (locker.py, transaction.py), so those pair one to
+            // one. Two at one version are one package to it, which keeps the last groups and
+            // marker, so several entries need versions that differ as numbers. One move is allowed, because a newer Poetry writes some lockfiles
+            // that way: the single entry of a package that is not optional loses a marker that names no
+            // extra, which only installs it in more places. optional alone does not say that: a
+            // package behind an extra in one group and required in another is not optional.
+            const markers = (v) => text(v) || (table(v) && Object.values(v).every(text));
+            const settings = (p) => JSON.stringify([[...(p.groups || [])].sort(), p.optional]);
+            const marker = (p) => JSON.stringify(table(p.markers) ? Object.entries(p.markers).sort() : p.markers);
+            const install = (l) => JSON.stringify(l.map((p) => [settings(p), marker(p) || ""]).sort());
+            const widened = (now, old) => now.length === 1 && old.length === 1 && now[0].markers === undefined && now[0].optional === false && !/\bextra\b/.test(marker(old[0]) || "") && settings(now[0]) === settings(old[0]);
+            const wheel = (p) => Array.isArray(p.files) && p.files.some((f) => text(f.file) && f.file.endsWith(".whl"));
+            // 3.20, 3.20.0 and 3.020 are one version. Anything but dotted numbers is not compared.
+            const release = (v) => /^\d+(\.\d+)*$/.test(v) ? v.split(".").map((n) => n.replace(/^0+(?=\d)/, "")).join(".").replace(/(\.0)+$/, "") : null;
+            const distinct = (l) => l.length === 1 || (l.every((p) => release(p.version) !== null) && new Set(l.map((p) => release(p.version))).size === l.length);
+            const byName = (list) => list.reduce((m, p) => m.set(canon(p.name), [...(m.get(canon(p.name)) || []), p]), new Map());
+            for (const dir of pylocks) {
+              const path = dir + "poetry.lock";
+              const base = toml(path, env.BASE_SHA), head = toml(path, env.HEAD_SHA);
+              if (!only(head, ["package", "metadata", "extras"])) say(path + " has an unknown table");
+              if (!Array.isArray(head.package) || head.package.length === 0 || !Array.isArray(base.package)) say(path + " holds no packages to check");
+              const meta = head.metadata, was = base.metadata;
+              if (!only(meta, ["lock-version", "python-versions", "content-hash"]) || !table(was)) say(path + " has metadata this check does not know");
+              // Below 2.1 an entry names no groups and Poetry resolves again from the requirements
+              // of each entry (installer.py), which this step does not compare.
+              if (meta["lock-version"] !== "2.1") say(path + " has a lock-version this check does not know: " + JSON.stringify(meta["lock-version"]));
+              // The content-hash is made from pyproject.toml, which this pull request left alone.
+              for (const k of ["content-hash", "python-versions"]) if (typeof meta[k] !== "string" || meta[k] !== was[k]) say(path + " changes " + k);
+              if (JSON.stringify(head.extras) !== JSON.stringify(base.extras)) say(path + " changes its extras table");
+              const locked = new Set(base.package.map((p) => canon(p.name)));
+              for (const p of head.package) {
+                if (!table(p) || typeof p.name !== "string" || !/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(p.name)) say(path + " has an entry without a name PyPI could hold");
+                const at = path + " entry " + JSON.stringify(p.name) + ": ";
+                if (!locked.has(canon(p.name))) say(path + " adds a package: " + JSON.stringify(p.name));
+                if (p.source !== undefined) say(at + "a source other than the default index");
+                const unknown = Object.keys(p).filter((k) => !["name", "version", "description", "optional", "python-versions", "groups", "markers", "files", "dependencies", "extras"].includes(k));
+                if (unknown.length) say(at + "an unknown key: " + unknown.map((k) => JSON.stringify(k)).join(", "));
+                if (typeof p.version !== "string" || !/^[0-9][0-9A-Za-z.!+_-]*$/.test(p.version)) say(at + "a version that is not a plain version");
+                if (!Array.isArray(p.files) || p.files.length === 0 || !p.files.every(file)) say(at + "files without a sha256 each, or with more than a name and a hash");
+                if (p.dependencies !== undefined && !requirements(p.dependencies)) say(at + "dependencies that are not plain version requirements");
+                if (p.extras !== undefined && !extras(p.extras)) say(at + "extras that are not plain requirements");
+                if (!texts(p.groups) || p.groups.length === 0) say(at + "groups that are not a list of names");
+                if (typeof p.optional !== "boolean") say(at + "optional that is not true or false");
+                if (!text(p["python-versions"])) say(at + "python-versions that is not a string");
+                if (!unset(p.markers, markers)) say(at + "markers that are not strings");
+              }
+              const before = byName(base.package);
+              for (const [name, now] of byName(head.package)) {
+                const old = before.get(name), it = path + " entry " + JSON.stringify(name);
+                if (!distinct(now)) say(it + " has entries whose versions are not told apart");
+                if (install(now) !== install(old) && !widened(now, old)) say(it + " changes its groups, markers or optional");
+                // With no wheel the install runs the build code of the sdist.
+                if (old.some(wheel) && !now.every(wheel)) say(it + " had a wheel in the base and has an entry without one");
+              }
+              // A source the base had and the head drops moves that name to PyPI: held too.
+              const sourced = base.package.find((p) => p.source !== undefined);
+              if (sourced) say(path + " entry " + JSON.stringify(sourced.name) + " had a source other than the default index in the base");
             }
             ') || { echo "::error::the Dependabot check could not read what it judges"; exit 1; }
           fi
