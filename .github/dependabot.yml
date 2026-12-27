@@ -4,6 +4,20 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # One pull request per run for the version updates of all actions, so a person merges one
+    # instead of one per action. A person merges it: a green test shows only that the actions the
+    # test workflow ran still run, and its auto-merge jobs leave action pins alone. Nothing judges
+    # the other pins, those of the version, publish and review workflows included
+    # (agent-config:DEPENDENCY-UPDATES-D8).
+    groups:
+      actions:
+        patterns: ["*"]
+    # A release is proposed once it is 7 days old, so one pulled before then never arrives.
+    # 7 was chosen by hand, not measured; with no cooldown GitHub waits 3 days. GitHub Actions
+    # takes only default-days, not the semver-* keys. The wait and the group above are for version
+    # updates, not security updates (GitHub's "Dependabot options reference", read 2026-12-27).
+    cooldown:
+      default-days: 7
     # Patch and minor only. Major bumps are a deliberate change: the first run opened 33
     # at once (operator, 2026-11-07). The other reason given then, that a bot's PR meets
     # the review as a failure, no longer holds for a pin bump: without `dependabot_pins`
