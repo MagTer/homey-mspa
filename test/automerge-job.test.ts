@@ -58,11 +58,22 @@ const BASE: Lock = {
       vite: '*',
     },
   },
-  'node_modules/vite': { version: '8.0.0', optionalDependencies: { fsevents: '*' } },
+  'node_modules/vite': {
+    version: '8.0.0',
+    optionalDependencies: { fsevents: '*', '@x/native': '*' },
+    peerDependencies: { 'optional-peer': '*', 'needed-peer': '*' },
+    peerDependenciesMeta: { 'optional-peer': { optional: true } },
+  },
+  // Installed because the held coverage-v8 needs it; vite only allows it.
+  'node_modules/optional-peer': { version: '1.0.0' },
+  'node_modules/needed-peer': { version: '1.0.0' },
+  // A package for another platform than the runner's, and what only it needs.
+  'node_modules/@x/native': { version: '1.0.0', os: ['darwin'], dependencies: { 'native-helper': '*' } },
+  'node_modules/native-helper': { version: '1.0.0' },
   'node_modules/magicast': { version: '0.5.1' },
   'node_modules/source-map-js': { version: '1.2.1' },
   'node_modules/typescript': { version: '5.9.2' },
-  'node_modules/@vitest/coverage-v8': { version: '5.1.0', dependencies: { magicast: '*' } },
+  'node_modules/@vitest/coverage-v8': { version: '5.1.0', dependencies: { magicast: '*', 'optional-peer': '*' } },
   'node_modules/@types/homey': { name: 'homey-apps-sdk-v3-types', version: '0.3.12' },
   'node_modules/fsevents': { version: '2.3.3', hasInstallScript: true },
 };
@@ -70,6 +81,12 @@ const BASE: Lock = {
 function bump(key: string, extra: Record<string, unknown> = {}): Lock {
   const [major, minor, patch] = String(BASE[key].version).split('.');
   return { ...BASE, [key]: { ...BASE[key], version: `${major}.${minor}.${Number(patch) + 1}`, ...extra } };
+}
+
+/** native-helper bumped, with @x/native built for the given platform. */
+function helperOf(platform: Record<string, string[]>): Lock {
+  const native = { version: '1.0.0', dependencies: { 'native-helper': '*' }, ...platform };
+  return { ...bump('node_modules/native-helper'), 'node_modules/@x/native': native };
 }
 
 const HOLD = JSON.parse(readFileSync(resolve(__dirname, '../.agent-config.json'), 'utf8'));
@@ -169,6 +186,12 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
     ['a major Dependabot calls a patch', bump('node_modules/source-map-js', { version: '2.0.0' }), {}, undefined, 'a major in the lockfile'],
     ['what only a held package needs', bump('node_modules/magicast'), {}, undefined, 'no check sees it: node_modules/magicast'],
     ['a moved entry with an install script', bump('node_modules/fsevents'), {}, undefined, 'no check sees it: node_modules/fsevents'],
+    ['what is otherwise only an optional peer', bump('node_modules/optional-peer'), {}, undefined, 'no check sees it: node_modules/optional-peer'],
+    ['what only a package for another system needs', bump('node_modules/native-helper'), {}, undefined, 'no check sees it: node_modules/native-helper'],
+    ['what only a package for another processor needs', helperOf({ cpu: ['arm64'] }), {}, undefined, 'no check sees it: node_modules/native-helper'],
+    ['what only a package for another libc needs', helperOf({ libc: ['musl'] }), {}, undefined, 'no check sees it: node_modules/native-helper'],
+    ['what only a package that excludes the runner needs', helperOf({ os: ['!linux'] }), {}, undefined, 'no check sees it: node_modules/native-helper'],
+    ['a moved link, which the walk does not follow', bump('node_modules/source-map-js', { link: true }), {}, undefined, 'no check sees it: node_modules/source-map-js'],
     ['a hold entry with a wildcard', patch, {}, { automerge_hold: ['@babel/*'] }, 'no usable automerge_hold'],
     ['a new package', { ...patch, 'node_modules/left-pad': { version: '1.0.0' } }, {}, undefined, 'new packages: node_modules/left-pad'],
     ['a new install script', bump('node_modules/source-map-js', { hasInstallScript: true }), {}, undefined, 'new install scripts'],
@@ -189,6 +212,16 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
     expect(armed()).toBe('false');
     expect(calls()).toContain('pr merge --disable-auto');
     expect(calls()).not.toContain('pr merge --auto');
+  });
+
+  it.each<[string, Lock]>([
+    ['a peer that is not optional', bump('node_modules/needed-peer')],
+    ['a package for another system, which follows the one that lists it', bump('node_modules/@x/native')],
+    ['what a package for the runner needs', helperOf({ os: ['linux'], cpu: ['x64'], libc: ['glibc'] })],
+    ['what a package that excludes another system needs', helperOf({ os: ['!win32'] })],
+  ])('arms %s', (_case, head) => {
+    expect(push(head).out).toContain('armed: merges');
+    expect(armed()).toBe('true');
   });
 
   it('takes the hold list the default branch serves, not the one in the old merge commit', () => {
