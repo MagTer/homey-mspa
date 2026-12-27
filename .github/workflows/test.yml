@@ -87,7 +87,10 @@ jobs:
   automerge:
     name: Merge a Dependabot update
     needs: [disarm, test, validate]
-    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    # The branch prefix keeps an action pin out before any action runs: a pull_request run uses
+    # the pull request's own copy of this file, so on a pin pull request the steps below would
+    # run the unapproved action with the write token, and the ecosystem check comes too late.
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -22,7 +22,12 @@ Two jobs in `.github/workflows/test.yml`, run by `test/automerge-job.test.ts`.
   them (`needs:`) would come too late.
 - **`automerge`** needs `disarm`, `test` and `validate`, and runs only when Dependabot also
   triggered the run. It arms `gh pr merge --auto`, pinned to the head it judged, so the required
-  checks (`review` among them) still decide. It holds anything that is not an npm patch or minor
+  checks (`review` among them) still decide. It starts only for a branch under
+  `dependabot/npm_and_yarn/`: a `pull_request` run uses the pull request's own copy of
+  `test.yml`, so on an action pin pull request `dependabot/fetch-metadata` and
+  `actions/checkout` would run at their new, unapproved commit with a write token before the
+  script could judge the ecosystem. **Any job given a write token here must stay off pin pull
+  requests in its `if:`, or run no action** (`disarm` runs none). It holds anything that is not an npm patch or minor
   in the root directory, a new lockfile entry, a new install script, and a package in
   `automerge_hold`, matched against every lockfile entry that moved and against Dependabot's
   names. It also holds a moved entry that is reachable from the direct dependencies only through a

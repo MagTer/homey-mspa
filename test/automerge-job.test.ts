@@ -234,6 +234,13 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
     expect(run('disarm').status).not.toBe(0);
   });
 
+  it('runs no action on an action pin pull request with a write token', () => {
+    // The run uses the pull request's own test.yml, so a moved pin would run here before the
+    // script judges the ecosystem. Only the branch name keeps the job from starting.
+    expect(job('automerge')).toMatch(/^ {4}if: .* && startsWith\(github\.head_ref, 'dependabot\/npm_and_yarn\/'\)$/m);
+    expect(job('disarm')).not.toContain('uses:');
+  });
+
   it('disarms without waiting for any check, and arms only after the required ones', () => {
     expect(job('disarm')).not.toContain('needs:');
     expect(job('disarm')).not.toContain('github.actor');
