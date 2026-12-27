@@ -6,7 +6,7 @@ updates:
       interval: monthly
     # One pull request per run for the version updates of all actions, so a person merges one
     # instead of one per action. A person merges it: a green test shows only that the actions the
-    # test workflow ran still run, and its auto-merge jobs leave action pins alone. Nothing judges
+    # test workflow ran still run, and its auto-merge jobs never merge an action pin. Nothing judges
     # the other pins, those of the version, publish and review workflows included
     # (agent-config:DEPENDENCY-UPDATES-D8).
     groups:
