@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-12-27
 scope: [homey-mspa]
-rule: "A Dependabot npm patch or minor update merges itself once the required checks are green if it adds no package and no install script, moves nothing in automerge_hold (typescript, @vitest/coverage-v8), and moves only entries without an install script that the tests would still install without those packages; every push to a Dependabot pull request disarms auto-merge first; majors and action pins wait for a person, and a release stays a person's."
+rule: "A Dependabot npm patch or minor update merges itself once the required checks are green if it adds no package and no install script, moves nothing in automerge_hold (typescript, @vitest/coverage-v8), and moves only entries without an install script that the tests would still install without those packages, or another platform's package listed by what they would install; every push to a Dependabot pull request disarms auto-merge first; majors and action pins wait for a person, and a release stays a person's."
 source: "the operator's signature of agent-config/docs/planning/2026-11-12-dependency-updates-decided-by-tests.md (unit agent-config:DEPENDENCY-UPDATES-U13) and agent-config:ADR-028; the job's detail and the hold list are the building session's, from the measurement below"
 ---
 # ADR 001: Dependabot security updates merge themselves
