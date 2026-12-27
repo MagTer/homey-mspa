@@ -57,8 +57,13 @@ a pin is its only judge. The operator decided this on 2026-12-07 and confirmed i
 2026-12-08, for the eight repositories on the pull-request path whose
 `.agent-config.json` said `"dependabot_pins": "person"`; with that key such a PR failed
 `review` until a person pushed to it. Check the file with
-`node ~/.local/share/agent-config/githooks/settings.js check`. Release
-goes the same way; see the version entry below. Tags are made by
+`node ~/.local/share/agent-config/githooks/settings.js check`. A
+Dependabot npm patch or minor also merges itself once the checks are green, through
+the `disarm` and `automerge` jobs in `test.yml`; what holds it, and the measured
+`automerge_hold` list, are in
+[docs/decisions/001](docs/decisions/001-dependabot-security-updates-merge-themselves.md).
+Re-measure that list when a direct dependency is added. A release
+goes through a pull request too; see the version entry below. Tags are made by
 `tag-release.yml` after a merge, so do not tag by hand.
 
 ## Things that will bite you
