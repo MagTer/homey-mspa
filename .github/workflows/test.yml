@@ -187,15 +187,24 @@ jobs:
             if grep -qxF -- "$name" <<< "$changed"; then hold "$name is in automerge_hold"; fi
           done
 
-          # A held package's own dependencies are as unseen as it is. So a moved entry must be
-          # reachable from a direct dependency without passing through a held one. And an entry
-          # with an install script (fsevents, which Linux never installs) waits when it moves.
+          # A moved entry merges only if the tests would still install it with every held
+          # package taken away: walked from the direct dependencies, never through a held
+          # package, an optional peer, or below a package for another platform than the
+          # runner's (linux, x64, glibc). Such a package itself follows the one that lists it.
+          # A link is not followed, and an entry with an install script (fsevents, which Linux
+          # never installs) waits when it moves.
           unseen=$(jq -rn --slurpfile a "$tmp/base" --slurpfile b "$tmp/head" --arg held "$held" '
               $a[0].packages as $x | $b[0].packages as $y
               | ($held | split("\n")) as $h
               | def free: . as $k | (split("node_modules/") | last) as $n
                   | ($y[$k].name // $n) as $own
                   | (($h | index($n)) == null) and (($h | index($own)) == null);
+                def excludes($v): if . == null then false else
+                  (if type == "string" then [.] else . end) as $l
+                  | any($l[]; . == "!" + $v)
+                    or (any($l[]; startswith("!") | not) and (any($l[]; . == $v) | not)) end;
+                def foreign: $y[.] | (.os | excludes("linux")) or (.cpu | excludes("x64"))
+                  or (.libc | excludes("glibc"));
                 # Where node finds $dep, asked from the entry at $from.
                 def find($from; $dep):
                   first(
@@ -203,16 +212,20 @@ jobs:
                       else (split("node_modules/")[:-1] | join("node_modules/") | rtrimstr("/")) end))
                     | (if . == "" then "" else . + "/" end) + "node_modules/" + $dep
                     | select($y[.] != null));
-                def needs($k): $y[$k] | (.dependencies // {}) + (.devDependencies // {})
-                  + (.optionalDependencies // {}) + (.peerDependencies // {}) | keys[];
+                def needs($k): $y[$k] | (.peerDependenciesMeta // {}) as $meta
+                  | (.dependencies // {}) + (.devDependencies // {}) + (.optionalDependencies // {})
+                    + ((.peerDependencies // {}) | with_entries(select($meta[.key].optional != true)))
+                  | keys[];
                 { seen: {}, todo: [""] }
                 | until(.todo == [];
                     .todo[0] as $k | .todo |= .[1:]
                     | reduce (needs($k) as $d | find($k; $d) | select(free)) as $n (.;
-                        if .seen[$n] then . else .seen[$n] = true | .todo += [$n] end))
+                        if .seen[$n] then . else
+                          .seen[$n] = true | if ($n | foreign) then . else .todo += [$n] end
+                        end))
                 | .seen as $seen
                 | $y | keys[] | select(. != "" and $x[.] != $y[.])
-                | select($seen[.] != true or $y[.].hasInstallScript == true)') \
+                | select($seen[.] != true or $y[.].link == true or $y[.].hasInstallScript == true)') \
             || hold "the lockfiles cannot be compared"
           [ -z "$unseen" ] || hold "no check sees it: $(echo "$unseen" | tr '\n' ' ')"
 

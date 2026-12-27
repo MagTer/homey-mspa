@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-12-27
 scope: [homey-mspa]
-rule: "A Dependabot npm patch or minor update that adds no package and no install script and moves nothing in automerge_hold (typescript, @vitest/coverage-v8) merges itself once the required checks are green; every push to a Dependabot pull request disarms auto-merge first; majors and action pins wait for a person, and a release stays a person's."
+rule: "A Dependabot npm patch or minor update merges itself once the required checks are green if it adds no package and no install script, moves nothing in automerge_hold (typescript, @vitest/coverage-v8), and moves only entries without an install script that the tests would still install without those packages; every push to a Dependabot pull request disarms auto-merge first; majors and action pins wait for a person, and a release stays a person's."
 source: "the operator's signature of agent-config/docs/planning/2026-11-12-dependency-updates-decided-by-tests.md (unit agent-config:DEPENDENCY-UPDATES-U13) and agent-config:ADR-028; the job's detail and the hold list are the building session's, from the measurement below"
 ---
 # ADR 001: Dependabot security updates merge themselves
@@ -30,8 +30,16 @@ Two jobs in `.github/workflows/test.yml`, run by `test/automerge-job.test.ts`.
   requests in its `if:`, or run no action** (`disarm` runs none). It holds anything that is not an npm patch or minor
   in the root directory, a new lockfile entry, a new install script, and a package in
   `automerge_hold`, matched against every lockfile entry that moved and against Dependabot's
-  names. It also holds a moved entry that is reachable from the direct dependencies only through a
-  held package, and a moved entry with an install script.
+  names. It also holds a moved entry unless the tests would still install it with every held
+  package taken away, a moved link entry, and a moved entry with an install script.
+- "Would still install it" is read from the merged lockfile: a walk from the direct dependencies
+  that never goes through a held package, never counts an optional peer dependency, and does not
+  go below a package built for another platform than the runner's (linux, x64, glibc). The
+  platform package itself follows the one that lists it. This is the outcome of
+  agent-config:DEPENDENCY-UPDATES-D11, and its second reading; its first, undeclared imports, has no case
+  here (every package the sources import is declared or comes from Homey or Node, read
+  2026-12-27). Until 2026-12-27 the job counted an optional peer and walked below other
+  platforms' packages.
 - A major is read from the lockfile as well as from Dependabot's update type: any existing entry
   whose major changes waits. `dependabot/fetch-metadata` at the pinned commit reports the highest
   type it could work out and skips a package it could not (`src/dependabot/output.ts`,
@@ -68,10 +76,15 @@ What only a held package needs waits with it: on 2026-12-27 `magicast`, `ast-v8-
 `@babel/parser` and others under `@vitest/coverage-v8`. The job works that out from the lockfile
 on each run, so no list of them is kept.
 
+So does what only another platform's package needs: on 2026-12-27 `tslib`, `@napi-rs/wasm-runtime`,
+`@emnapi/core` and others under `rolldown`'s wasm build (the job's walk over the lockfile with every
+entry counted as moved listed 14 entries before this rule and 20 with it).
+
 "Went red" shows that a check loads the package, not that it would catch every fault in it.
 Transitive packages were not broken one by one: one that is reachable is not proven loaded. The
-platform binaries of other systems (`vite`'s and `rolldown`'s, `fsevents` apart) are reachable,
-are never installed by the Linux checks, and merge with no check having run them.
+platform binaries of other systems (`vite`'s and `rolldown`'s, `fsevents` apart) follow the
+package that lists them, are never installed by the Linux checks, and merge with no check having
+run them.
 
 ## Accepted risk and what is not known
 
