@@ -76,6 +76,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
+          # The hold() of `automerge` disarms the same way; change the two together.
           armed() { gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
           # Anything but a clear "false", an unreadable answer included, is disarmed.
           if [ "$(armed)" = "false" ]; then echo "auto-merge is not armed"; exit 0; fi
@@ -115,8 +116,18 @@ jobs:
           DIRECTORY: ${{ steps.meta.outputs.directory }}
         run: |
           set -euo pipefail
-          # A hold only has to not arm: `disarm` has already run.
-          hold() { echo "waits for a person: $1"; exit 0; }
+          # A hold disarms too: "Re-run job" on this job alone does not run `disarm` again, and
+          # an arming from the earlier run would stand. The same steps as in `disarm`.
+          armed() { gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+          hold() {
+            echo "waits for a person: $1"
+            if [ "$(armed)" != "false" ]; then
+              gh pr merge --disable-auto "$PR_URL"
+              [ "$(armed)" = "false" ] || { echo "::error::auto-merge may still be armed"; exit 1; }
+              echo "auto-merge disarmed"
+            fi
+            exit 0
+          }
           [ "$ECOSYSTEM" = "npm_and_yarn" ] || hold "ecosystem '${ECOSYSTEM:-unknown}'"
           case "$UPDATE_TYPE" in
             version-update:semver-patch | version-update:semver-minor) ;;

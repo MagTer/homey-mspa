@@ -40,6 +40,14 @@ esac
 
 type Lock = Record<string, Record<string, unknown>>;
 
+/** What dependabot/fetch-metadata says about a patch bump of source-map-js. */
+const PATCH_EVENT = {
+  ECOSYSTEM: 'npm_and_yarn',
+  UPDATE_TYPE: 'version-update:semver-patch',
+  NAMES: 'source-map-js',
+  DIRECTORY: '/',
+};
+
 const BASE: Lock = {
   '': {
     devDependencies: {
@@ -137,14 +145,7 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
   function push(head: Lock | string, overrides: Record<string, string> = {}, config?: unknown) {
     const sha = pullRequest(head, config);
     expect(run('disarm').status).toBe(0);
-    return run('automerge', {
-      HEAD_SHA: sha,
-      ECOSYSTEM: 'npm_and_yarn',
-      UPDATE_TYPE: 'version-update:semver-patch',
-      NAMES: 'source-map-js',
-      DIRECTORY: '/',
-      ...overrides,
-    });
+    return run('automerge', { ...PATCH_EVENT, HEAD_SHA: sha, ...overrides });
   }
 
   const patch = bump('node_modules/source-map-js');
@@ -191,17 +192,24 @@ describe.skipIf(!runnable && !process.env.CI)('the Dependabot auto-merge jobs', 
   });
 
   it('takes the hold list the default branch serves, not the one in the old merge commit', () => {
+    // "Re-run job" on automerge alone: armed by the earlier run, and no disarm before it.
     const sha = pullRequest(patch);
+    writeFileSync(join(dir, 'armed'), 'true\n');
     writeFileSync(join(dir, 'config'), JSON.stringify({ automerge_hold: ['source-map-js'] }));
-    const result = run('automerge', {
-      HEAD_SHA: sha,
-      ECOSYSTEM: 'npm_and_yarn',
-      UPDATE_TYPE: 'version-update:semver-patch',
-      NAMES: 'source-map-js',
-      DIRECTORY: '/',
-    });
+    const result = run('automerge', { ...PATCH_EVENT, HEAD_SHA: sha });
     expect(result.out).toContain('source-map-js is in automerge_hold');
+    expect(result.status).toBe(0);
     expect(armed()).toBe('false');
+  });
+
+  it.each(['stuck', 'broken'])('fails a hold when auto-merge may still be armed (gh %s)', (fault) => {
+    const sha = pullRequest(patch);
+    writeFileSync(join(dir, 'armed'), 'true\n');
+    writeFileSync(join(dir, fault), '');
+    writeFileSync(join(dir, 'config'), JSON.stringify({ automerge_hold: ['source-map-js'] }));
+    const result = run('automerge', { ...PATCH_EVENT, HEAD_SHA: sha });
+    expect(result.status).not.toBe(0);
+    expect(calls()).toContain('pr merge --disable-auto');
   });
 
   it('holds a checkout that is not the merge of the event head', () => {

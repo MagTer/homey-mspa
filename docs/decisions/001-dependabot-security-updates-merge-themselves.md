@@ -79,8 +79,12 @@ are never installed by the Linux checks, and merge with no check having run them
   `GITHUB_TOKEN` starts no run on `main`.
 - `disarm` is not a required check. If it fails, or starts later than the checks finish, an
   earlier arming stands.
+- A hold in `automerge` disarms as well as `disarm` does, and fails the job if auto-merge may
+  still be on, so re-running that job alone leaves no earlier arming behind. A run that fails
+  before it reaches its judgement (the metadata step, the checkout) holds nothing and leaves an
+  earlier arming as it was.
 - A person who turns auto-merge on for a held pull request loses it at its next push or a re-run
-  of all jobs. Merge it with the button instead.
+  of its jobs. Merge it with the button instead.
 - **Not measured** (2026-12-27): no live Dependabot pull request has run these jobs. That the
   token may arm and disarm, what `dependabot/fetch-metadata` puts out, and whether `pr-gate`'s
   `require_extra_approval_for_unattributed_changes` stops the merge all show on the first one.
