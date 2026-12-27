@@ -1,0 +1,74 @@
+---
+status: accepted
+date: 2026-12-27
+scope: [homey-mspa]
+rule: "A Dependabot npm patch or minor update that adds no package and no install script and moves nothing in automerge_hold (typescript, @vitest/coverage-v8) merges itself once the required checks are green; every push to a Dependabot pull request disarms auto-merge first; majors and action pins wait for a person, and a release stays a person's."
+source: "the operator's signature of agent-config/docs/planning/2026-11-12-dependency-updates-decided-by-tests.md (unit agent-config:DEPENDENCY-UPDATES-U13) and agent-config:ADR-028; the job's detail and the hold list are the building session's, from the measurement below"
+---
+# ADR 001: Dependabot security updates merge themselves
+
+## Status
+
+**Accepted** 2026-12-27. agent-config:ADR-028 sets what every such job must keep; this records
+how this repository's job does it and where its hold list comes from.
+
+## Decision
+
+Two jobs in `.github/workflows/test.yml`, run by `test/automerge-job.test.ts`.
+
+- **`disarm`** runs on every push to a pull request Dependabot authored, whoever pushed, waits
+  for nothing and runs `gh pr merge --disable-auto`. An arming outlives the push it was made
+  for, and the required checks fire it as soon as they are green, so a disarm that waited for
+  them (`needs:`) would come too late.
+- **`automerge`** needs `disarm`, `test` and `validate`, and runs only when Dependabot also
+  triggered the run. It arms `gh pr merge --auto`, pinned to the head it judged, so the required
+  checks (`review` among them) still decide. It holds anything that is not an npm patch or minor
+  in the root directory, a new lockfile entry, a new install script, and a package in
+  `automerge_hold`, matched against every lockfile entry that moved and against Dependabot's
+  names. A major is judged by Dependabot's update type, so a major of a package it does not name
+  is not looked for.
+- The lockfile and `automerge_hold` are compared against and read from `main` as it is when the
+  run starts, so no pull request widens its own hold list.
+
+## The hold list
+
+This app ships no npm package: `package.json` has no `dependencies`, and no lockfile entry is
+non-dev. What a bump can change is the build and the checks. Measured 2026-12-27 in a copy of the
+tree: each direct dependency's code replaced by a `throw` and its `.d.ts` files by a syntax
+error, then `npm run typecheck`, `npm test` and `homey app validate --level publish`.
+
+| Package | Went red | Held |
+| --- | --- | --- |
+| `typescript` | typecheck, validate | **yes**, see below |
+| `vitest` | test | no |
+| `@vitest/coverage-v8` | nothing | **yes** |
+| `jsdom` | test | no |
+| `@types/homey` | typecheck, validate | no |
+| `@types/node` | typecheck, validate | no |
+
+| Entry | Source |
+| --- | --- |
+| `typescript` | It writes the JavaScript that ships, and no check runs that JavaScript: with `tsc` patched to append a `throw` to every `.js` it emits, all three checks stayed green (measured 2026-12-27). vitest compiles the sources itself. |
+| `@vitest/coverage-v8` | No required check loads it: with it broken all three stayed green (measured 2026-12-27). Only `npm run coverage` does. |
+
+It has an exact peer dependency on `vitest`, so **a `vitest` update that moves it waits too**.
+
+"Went red" shows that a check loads the package, not that it would catch every fault in it.
+Transitive packages were not broken one by one.
+
+## Accepted risk and what is not known
+
+- A compromised upstream patch or minor that passes the checks and adds nothing reaches `main`
+  with no person behind it. It then runs on contributors' machines and, at the next release, in
+  `publish.yml`'s job, **which later hands `HOMEY_PAT` to the publish step**. The release itself
+  stays a person's: the Version workflow and the merge of its pull request.
+- The `pr-gate` checks are not strict, so two such merges can break `main` together.
+  `publish.yml` runs typecheck and tests again before it publishes. A merge made with
+  `GITHUB_TOKEN` starts no run on `main`.
+- `disarm` is not a required check. If it fails, or starts later than the checks finish, an
+  earlier arming stands.
+- A person who turns auto-merge on for a held pull request loses it at its next push or a re-run
+  of all jobs. Merge it with the button instead.
+- **Not measured** (2026-12-27): no live Dependabot pull request has run these jobs. That the
+  token may arm and disarm, what `dependabot/fetch-metadata` puts out, and whether `pr-gate`'s
+  `require_extra_approval_for_unattributed_changes` stops the merge all show on the first one.

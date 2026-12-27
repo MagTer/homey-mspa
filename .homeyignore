@@ -2,3 +2,5 @@
 # CLAUDE.md shipped before this file existed and still does, so the bundle
 # is unchanged by the AGENTS.md move (2026-11-02).
 AGENTS.md
+# Decisions and other repository documents are not part of the Homey app bundle.
+docs/

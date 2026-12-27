@@ -1,1 +1,1 @@
-{"review_path": "pr"}
+{"review_path": "pr", "automerge_hold": ["typescript", "@vitest/coverage-v8"]}

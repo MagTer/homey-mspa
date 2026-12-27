@@ -56,3 +56,107 @@ jobs:
       # it with `npx homey app build` and commit the result.
       - name: Check app.json is in sync with .homeycompose
         run: git diff --exit-code -- app.json
+
+  # A Dependabot npm patch or minor bump merges itself once test and validate are green
+  # (docs/decisions/001-dependabot-security-updates-merge-themselves.md). Two jobs, because
+  # an arming outlives the push it was made for: `disarm` takes it away at once on every
+  # push to a Dependabot pull request, before the required checks can finish and fire it,
+  # and `automerge` arms again only what passes. test/automerge-job.test.ts runs both.
+  disarm:
+    name: Disarm auto-merge
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Disarm an earlier arming
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          armed() { gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+          # Anything but a clear "false", an unreadable answer included, is disarmed.
+          if [ "$(armed)" = "false" ]; then echo "auto-merge is not armed"; exit 0; fi
+          gh pr merge --disable-auto "$PR_URL"
+          [ "$(armed)" = "false" ] || { echo "::error::auto-merge may still be armed"; exit 1; }
+          echo "auto-merge disarmed"
+
+  automerge:
+    name: Merge a Dependabot update
+    needs: [disarm, test, validate]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # The pull request's merge commit and its two parents: main as it is now, and the head.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Merge on green, or say why not
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
+          DIRECTORY: ${{ steps.meta.outputs.directory }}
+        run: |
+          set -euo pipefail
+          # A hold only has to not arm: `disarm` has already run.
+          hold() { echo "waits for a person: $1"; exit 0; }
+          [ "$ECOSYSTEM" = "npm_and_yarn" ] || hold "ecosystem '${ECOSYSTEM:-unknown}'"
+          case "$UPDATE_TYPE" in
+            version-update:semver-patch | version-update:semver-minor) ;;
+            *) hold "update type '${UPDATE_TYPE:-unknown}'" ;;
+          esac
+          [ "$DIRECTORY" = "/" ] || hold "directory '${DIRECTORY:-unknown}'"
+          [ -n "$NAMES" ] || hold "no dependency names"
+          [ "$(git rev-parse HEAD^2)" = "$HEAD_SHA" ] || hold "the checkout is not the merge of this head"
+
+          tmp=$(mktemp -d)
+          git show HEAD^1:package-lock.json > "$tmp/base" || hold "the base lockfile is unreadable"
+          git show HEAD:package-lock.json > "$tmp/head" || hold "the merged lockfile is unreadable"
+          for f in base head; do
+            jq -es 'length == 1 and (.[0].packages | type == "object")' "$tmp/$f" > /dev/null \
+              || hold "the $f lockfile does not parse"
+          done
+
+          keys() { jq -r '.packages | keys[] | select(. != "")' "$1" | sort; }
+          scripts() { jq -r '.packages | to_entries[] | select(.value.hasInstallScript == true) | .key' "$1" | sort; }
+          added=$(comm -13 <(keys "$tmp/base") <(keys "$tmp/head")) || hold "the lockfiles cannot be compared"
+          [ -z "$added" ] || hold "new packages: $(echo "$added" | tr '\n' ' ')"
+          inst=$(comm -13 <(scripts "$tmp/base") <(scripts "$tmp/head")) || hold "the lockfiles cannot be compared"
+          [ -z "$inst" ] || hold "new install scripts: $(echo "$inst" | tr '\n' ' ')"
+
+          # The hold list is main's, so no pull request widens what it may merge.
+          git show HEAD^1:.agent-config.json > "$tmp/config" || hold "no readable .agent-config.json"
+          held=$(jq -rs 'if length == 1 and (.[0] | type) == "object"
+                and (.[0].automerge_hold | type) == "array"
+                and all(.[0].automerge_hold[]; type == "string" and test("^[^[:space:]]+$"))
+              then .[0].automerge_hold[] else error("no usable automerge_hold") end' "$tmp/config") \
+            || hold "no usable automerge_hold"
+          # Every package whose lockfile entry moved, under the name it is installed as and,
+          # for an alias, its own; plus the names Dependabot gives.
+          changed=$(jq -rn --slurpfile a "$tmp/base" --slurpfile b "$tmp/head" '
+              $a[0].packages as $x | $b[0].packages as $y
+              | (($x + $y) | keys[]) as $k
+              | select($k != "" and $x[$k] != $y[$k])
+              | ($k | split("node_modules/") | last), ($x[$k].name // empty), ($y[$k].name // empty)') \
+            || hold "the lockfiles cannot be compared"
+          changed=$(printf '%s\n' "$changed" "${NAMES//, /$'\n'}")
+          for name in $held; do
+            if grep -qxF -- "$name" <<< "$changed"; then hold "$name is in automerge_hold"; fi
+          done
+
+          gh pr merge --auto --merge --match-head-commit "$HEAD_SHA" "$PR_URL"
+          echo "armed: merges when the required checks are green"
